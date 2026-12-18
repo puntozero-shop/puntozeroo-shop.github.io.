@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BENHOcczxEUSMuiEUZD0g4sRsTNak0lx2dcpCZSO0Yc='; style-src 'unsafe-inline'; img-src data:; media-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; connect-src https://gigig-hui.onrender.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Puntozero</title>
@@ -165,6 +165,7 @@ footer a{color:var(--tiffany);text-decoration:none;text-shadow:0 0 8px #55d9c833
 .cart-bubbles span,.cart-bubbles span:nth-child(3n){background:#fff!important}
 
  .stock-label{margin:-5px 0 2px;text-align:center;color:#8ff0b2;font-size:12px;font-weight:700;letter-spacing:.02em;text-shadow:0 0 8px #39ff1440}.stock-label::before{content:"";display:inline-block;width:7px;height:7px;margin:0 7px 1px 0;border-radius:50%;background:#39ff14;box-shadow:0 0 8px #39ff14}
+.cart-add:disabled{opacity:.42;cursor:not-allowed;filter:grayscale(1)}
 </style></head>
 <body>
 <div class="snow" id="snow"></div>
@@ -222,10 +223,32 @@ const stockInventory = {
 const stockLabel = qty => lang === "en" ? `In stock · ${qty} pcs.` : lang === "it" ? `Disponibile · ${qty} pz.` : `В наличии · ${qty} шт.`;
 const disposableDetails = count => `<div class="product-puffs">5% · ${Number(count).toLocaleString(lang === "ru" ? "ru-RU" : lang === "it" ? "it-IT" : "en-US")} ${words[lang].puffUnit}</div>`;
 
+const API_BASE="https://gigig-hui.onrender.com";
+let backendProducts=[];
+let backendReady=false;
+function productKeyFor(item){
+ if(category==="liquids") return `liquids:${item.name}`;
+ if(category==="devices") return `${devicePuffs}:${item.name}`;
+ return "";
+}
 function card(item,oldPrice,discount,salePrice,extra=""){
- const price=Number(salePrice)||null;
- const stock=item.stockQty?`<div class="stock-label">${stockLabel(item.stockQty)}</div>`:"";
- return `<article class="slot"><div class="photo"><img src="${item.src}" alt="${item.name}" loading="lazy"></div><span class="discount">−${discount}%</span><div class="product-name">${item.name}</div>${stock}<div class="product-details">${extra}<div class="price-line"><span class="old-price">${oldPrice} €</span><span class="sale-price">${salePrice} €</span></div><div class="sale-caption">${words[lang].promo}</div></div><button class="cart-add" type="button" data-cart-add data-stock="${item.stockQty?"in":"unknown"}" data-name="${String(item.name).replace(/&/g,'&amp;').replace(/"/g,'&quot;')}" data-price="${price||''}" data-image="${item.src}">${words[lang].addCart}</button></article>`;
+ const key=productKeyFor(item);
+ const record=backendProducts.find(p=>p.product_key===key);
+ const price=record&&record.price!==null?Number(record.price):(Number(salePrice)||null);
+ const qty=record?Number(record.stock):0;
+ const stock=record?`<div class="stock-label">${qty>0?stockLabel(qty):(lang==="en"?"Out of stock":lang==="it"?"Esaurito":"Нет в наличии")}</div>`:`<div class="stock-label">${backendReady?(lang==="en"?"Not connected to stock":lang==="it"?"Non collegato al magazzino":"Не подключено к складу"):(lang==="en"?"Loading stock…":lang==="it"?"Caricamento…":"Загрузка остатков…")}</div>`;
+ const canOrder=!!record&&qty>0;
+ const safeName=String(item.name).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+ return `<article class="slot"><div class="photo"><img src="${item.src}" alt="${item.name}" loading="lazy"></div><span class="discount">−${discount}%</span><div class="product-name">${item.name}</div>${stock}<div class="product-details">${extra}<div class="price-line"><span class="old-price">${oldPrice} €</span><span class="sale-price">${price===null?"—":price.toFixed(2)+" €"}</span></div><div class="sale-caption">${words[lang].promo}</div></div><button class="cart-add" type="button" data-cart-add data-key="${key}" data-stock="${qty}" data-name="${safeName}" data-price="${price??''}" data-image="${item.src}" ${canOrder?"":"disabled"}>${canOrder?words[lang].addCart:(lang==="en"?"Unavailable":lang==="it"?"Non disponibile":"Недоступно")}</button></article>`;
+}
+async function loadBackendProducts(){
+ try{
+  const response=await fetch(`${API_BASE}/api/products`,{cache:"no-store"});
+  if(!response.ok) throw new Error("API "+response.status);
+  const data=await response.json();
+  if(!Array.isArray(data)) throw new Error("Invalid products response");
+  backendProducts=data;backendReady=true;render();
+ }catch(error){console.error("Could not load live stock:",error);backendReady=true;render();}
 }
 function render(){
  document.querySelectorAll("[data-t]").forEach(el=>{if(words[lang][el.dataset.t]!==undefined)el.textContent=words[lang][el.dataset.t];});
@@ -263,7 +286,7 @@ const cleanCartItem=item=>{
  const rawPrice=item.price;
  const price=rawPrice===null||rawPrice===""?null:Number(rawPrice);
  if(!name||!(price===null||(Number.isFinite(price)&&price>=0&&price<=100000)))return null;
- return {name,price,image:safeCartImage(item.image),stock:item.stock==="out"?"out":"in",qty};
+ return {name,price,image:safeCartImage(item.image),stock:item.stock==="out"?"out":"in",key:typeof item.key==="string"?item.key:"",qty};
 };
 let cart=[];
 try{const stored=JSON.parse(localStorage.getItem(CART_KEY)||"[]");if(Array.isArray(stored))cart=stored.slice(0,100).map(cleanCartItem).filter(Boolean);}catch(e){cart=[];}
@@ -281,21 +304,48 @@ document.getElementById("cart-trigger").addEventListener("click",()=>{updateCart
 document.getElementById("cart-close").addEventListener("click",()=>{cartOverlay.classList.remove("open");cartOverlay.setAttribute("aria-hidden","true");});
 cartOverlay.addEventListener("click",e=>{if(e.target===cartOverlay){cartOverlay.classList.remove("open");cartOverlay.setAttribute("aria-hidden","true");}});
 document.addEventListener("click",e=>{
- const add=e.target.closest("[data-cart-add]");if(add){if(add.dataset.stock==="out"){const productName=add.dataset.name||"";const message=lang==="en"?"Hello! I would like to order: "+productName:lang==="it"?"Buongiorno! Vorrei ordinare: "+productName:"Здравствуйте! Хочу заказать: "+productName;window.open("https://t.me/puntozeroitalia?text="+encodeURIComponent(message),"_blank","noopener");return;}const name=add.dataset.name;const price=add.dataset.price?Number(add.dataset.price):null;const image=add.dataset.image||"";const stock=add.dataset.stock==="out"?"out":"in";const found=cart.find(x=>x.name===name);if(found){found.qty++;if(stock==="out")found.stock="out";}else cart.push({name,price,image,stock,qty:1});saveCart();const old=add.textContent;add.textContent=words[lang].added;add.classList.add("added");setTimeout(()=>{add.textContent=add.dataset.stock==="out"?words[lang].specialOrderButton:words[lang].addCart;add.classList.remove("added");},1300);}
- const qty=e.target.closest("[data-qty]");if(qty){const i=Number(qty.dataset.index);if(cart[i]){cart[i].qty=Math.min(99,cart[i].qty+Number(qty.dataset.qty));if(cart[i].qty<=0)cart.splice(i,1);saveCart();}}
- const rem=e.target.closest("[data-remove]");if(rem){cart.splice(Number(rem.dataset.remove),1);saveCart();}
+ const add=e.target.closest("[data-cart-add]");
+ if(add){
+  if(add.disabled)return;
+  if(add.dataset.stock==="out"){
+   const productName=add.dataset.name||"";
+   const message=lang==="en"?"Hello! I would like to order: "+productName:lang==="it"?"Buongiorno! Vorrei ordinare: "+productName:"Здравствуйте! Хочу заказать: "+productName;
+   window.open("https://t.me/puntozeroitalia?text="+encodeURIComponent(message),"_blank","noopener");return;
+  }
+  const key=add.dataset.key||"";
+  if(!key){alert(lang==="en"?"This item is not connected to shared stock yet.":lang==="it"?"Questo articolo non è ancora collegato al magazzino.":"Этот товар пока не подключён к общему складу.");return;}
+  const name=add.dataset.name,price=add.dataset.price?Number(add.dataset.price):null,image=add.dataset.image||"",available=Number(add.dataset.stock)||0;
+  const found=cart.find(x=>x.key===key);
+  if(found&&found.qty>=available){alert(lang==="en"?"Not enough stock.":lang==="it"?"Scorte insufficienti.":"На складе недостаточно товара.");return;}
+  if(found)found.qty++;else cart.push({name,price,image,stock:"in",key,qty:1});
+  saveCart();add.textContent=words[lang].added;add.classList.add("added");
+  setTimeout(()=>{add.textContent=words[lang].addCart;add.classList.remove("added");},1300);
+ }
+ const qty=e.target.closest("[data-qty]");
+ if(qty){const i=Number(qty.dataset.index);if(cart[i]){cart[i].qty=Math.min(99,cart[i].qty+Number(qty.dataset.qty));if(cart[i].qty<=0)cart.splice(i,1);saveCart();}}
+ const rem=e.target.closest("[data-remove]");
+ if(rem){cart.splice(Number(rem.dataset.remove),1);saveCart();}
 });
-document.getElementById("cart-checkout").addEventListener("click",()=>{
+document.getElementById("cart-checkout").addEventListener("click",async()=>{
  if(!cart.length){alert(lang==="en"?"Add products to your cart first.":lang==="it"?"Aggiungi prima i prodotti al carrello.":"Сначала добавьте товары в корзину.");return;}
- const intro=lang==="en"?"Hello! I would like to place an order:":lang==="it"?"Buongiorno! Vorrei effettuare un ordine:":"Здравствуйте! Хочу оформить заказ:";
- const qtyUnit=lang==="en"?"pcs.":lang==="it"?"pz.":"шт.";
- const lines=cart.map(x=>{const state=x.stock==="out"?(lang==="en"?"(available by special order)":lang==="it"?"(disponibile su ordinazione)":"(доступно под заказ)"):money(x.price);return `• ${x.name} — ${x.qty} ${qtyUnit} — ${state}`;});
- const msg=intro+"\n\n"+lines.join("\n");
- window.open("https://t.me/puntozeroitalia?text="+encodeURIComponent(msg),"_blank","noopener");
+ if(cart.some(x=>!x.key)){alert(lang==="en"?"Some items are not connected to shared stock yet. Remove them or contact the manager.":lang==="it"?"Alcuni articoli non sono ancora collegati al magazzino. Rimuovili o contatta il responsabile.":"Некоторые товары ещё не подключены к общему складу. Удали их из корзины или свяжись с менеджером.");return;}
+ const customerName=prompt(lang==="en"?"Your name:":lang==="it"?"Il tuo nome:":"Твоё имя:");if(customerName===null)return;
+ const customerContact=prompt(lang==="en"?"Telegram username or phone:":lang==="it"?"Username Telegram o telefono:":"Твой Telegram @username или телефон:");if(customerContact===null)return;
+ const button=document.getElementById("cart-checkout"),originalText=button.textContent;
+ button.disabled=true;button.textContent=lang==="en"?"Sending…":lang==="it"?"Invio…":"Отправка…";
+ try{
+  const response=await fetch(`${API_BASE}/api/orders`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({customer_name:customerName.trim(),customer_contact:customerContact.trim(),items:cart.map(x=>({key:x.key,qty:x.qty}))})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+  cart=[];saveCart();
+  alert((lang==="en"?"Order #":lang==="it"?"Ordine #":"Заказ №")+result.order_id+(lang==="en"?" sent. Waiting for manager confirmation.":lang==="it"?" inviato. In attesa della conferma del responsabile.":" отправлен. Ожидает подтверждения менеджера."));
+ }catch(error){alert((lang==="en"?"Order not sent: ":lang==="it"?"Ordine non inviato: ":"Заказ не отправлен: ")+error.message);}
+ finally{button.disabled=false;button.textContent=originalText;}
 });
 updateCart();
 
 const snow=document.getElementById("snow");
 for(let i=0;i<32;i++){const f=document.createElement("i");f.className="flake";f.style.left=(Math.random()*100)+"%";f.style.animationDuration=(18+Math.random()*24)+"s";f.style.animationDelay=(-Math.random()*35)+"s";f.style.setProperty("--drift",(Math.random()*100-50)+"px");f.style.opacity=(.18+Math.random()*.32);f.style.width=f.style.height=(2+Math.random()*3)+"px";snow.appendChild(f)}
 render();
+loadBackendProducts();
 </script></body></html>
